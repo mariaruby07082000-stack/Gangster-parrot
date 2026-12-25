@@ -1,0 +1,608 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Gangster Parrot</title>
+<style>
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: #172b38;
+  font-family: Arial, sans-serif;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 100vh;
+  overflow: hidden;
+}
+#game {
+  width: min(100vw, 480px);
+  position: relative;
+}
+canvas {
+  display: block;
+  width: 100%;
+  background: #76d7f5;
+  border: 3px solid #263b35;
+  border-radius: 12px;
+  touch-action: none;
+}
+#controls {
+  display: flex;
+  justify-content: space-between;
+  gap: 25px;
+  padding: 12px 12px 5px;
+}
+.control {
+  flex: 1;
+  height: 65px;
+  border: 3px solid rgba(255,255,255,.7);
+  border-radius: 16px;
+  color: white;
+  font-weight: bold;
+  font-size: 19px;
+  touch-action: none;
+  user-select: none;
+  box-shadow: 0 5px 0 rgba(0,0,0,.35);
+}
+#fly {
+  background: linear-gradient(#35bd55,#168638);
+}
+#shoot {
+  background: linear-gradient(#f5bd30,#b87908);
+}
+.control:active {
+  transform: translateY(4px);
+  box-shadow: 0 1px 0 rgba(0,0,0,.35);
+}
+#hint {
+  color: white;
+  text-align: center;
+  font-size: 12px;
+  padding: 5px;
+}
+</style>
+</head>
+<body>
+<div id="game">
+  <canvas id="canvas" width="400" height="600"></canvas>
+  <div id="controls">
+    <button class="control" id="fly">⬆ FLY</button>
+    <button class="control" id="shoot">🔫 SHOOT</button>
+  </div>
+  <div id="hint">LEFT: Fly • RIGHT: Hold to charge and release to shoot</div>
+</div>
+
+<script>
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+const flyButton = document.getElementById("fly");
+const shootButton = document.getElementById("shoot");
+
+const W = 400, H = 600, groundY = 550;
+
+let bird, trees, worms, treasures, bullets;
+let score = 0;
+let best = Number(localStorage.getItem("parrotBest") || 0);
+let gameOver = false;
+let started = false;
+let flying = false;
+let shooting = false;
+let charge = 0;
+let shootCooldown = 0;
+let flyTimer = 0;
+let frame = 0;
+
+function resetGame() {
+  bird = {x:85, y:260, vy:0, radius:17};
+  trees = [];
+  worms = [];
+  treasures = [];
+  bullets = [];
+  score = 0;
+  gameOver = false;
+  started = false;
+  flying = false;
+  shooting = false;
+  charge = 0;
+  shootCooldown = 0;
+  flyTimer = 0;
+  frame = 0;
+
+  for (let i=0; i<3; i++) {
+    let tree = makeTree(320+i*190);
+    trees.push(tree);
+    makeWorm(tree.x, treeWormY(tree));
+  }
+}
+
+function makeTree(x) {
+  return {
+    x,
+    height:100+Math.random()*140,
+    size:0.85+Math.random()*0.35,
+    passed:false
+  };
+}
+
+function treeWormY(t) {
+  return Math.max(90, groundY-t.height*t.size-90);
+}
+
+function flap() {
+  if (gameOver) {
+    resetGame();
+  }
+  started = true;
+  bird.vy = -5.8;
+}
+
+function makeWorm(x,y) {
+  worms.push({
+    x,y,
+    radius:9,
+    alive:true,
+    phase:Math.random()*6
+  });
+}
+
+function makeTreasure() {
+  treasures.push({
+    x:30+Math.random()*340,
+    y:-25,
+    size:13+Math.random()*5,
+    speed:2+Math.random()*1.5,
+    rotation:0,
+    hit:false
+  });
+}
+
+function shoot() {
+  if (!started || gameOver || shootCooldown>0) {
+    charge=0;
+    return;
+  }
+
+  bullets.push({
+    x:bird.x+35,
+    y:bird.y+5,
+    speed:8+charge*.035,
+    radius:5
+  });
+
+  shootCooldown=13;
+  charge=0;
+}
+
+function drawBackground() {
+  let sky=ctx.createLinearGradient(0,0,0,H);
+  sky.addColorStop(0,"#55c9ef");
+  sky.addColorStop(1,"#c3f2ff");
+  ctx.fillStyle=sky;
+  ctx.fillRect(0,0,W,H);
+
+  ctx.fillStyle="rgba(255,255,255,.85)";
+  for(let i=0;i<4;i++) {
+    let x=((i*125-frame*.25)%500+500)%500-50;
+    let y=75+(i%2)*65;
+    ctx.beginPath();
+    ctx.arc(x,y,22,0,Math.PI*2);
+    ctx.arc(x+25,y-10,28,0,Math.PI*2);
+    ctx.arc(x+53,y,20,0,Math.PI*2);
+    ctx.fill();
+  }
+
+  ctx.fillStyle="#369b42";
+  ctx.fillRect(0,groundY,W,H-groundY);
+  ctx.fillStyle="#75d34d";
+  ctx.fillRect(0,groundY,W,12);
+
+  for(let x=0;x<W;x+=25) {
+    ctx.fillStyle="#267a35";
+    ctx.fillRect(x,groundY+25,12,5);
+  }
+}
+
+function drawTree(t) {
+  const x=t.x, s=t.size;
+  const top=groundY-t.height*s;
+
+  ctx.fillStyle="#86502b";
+  ctx.fillRect(x-17*s,top,34*s,t.height*s);
+
+  ctx.strokeStyle="#754323";
+  ctx.lineWidth=13*s;
+  ctx.lineCap="round";
+  ctx.beginPath();
+  ctx.moveTo(x,top+75*s);
+  ctx.lineTo(x-37*s,top+37*s);
+  ctx.moveTo(x,top+100*s);
+  ctx.lineTo(x+38*s,top+60*s);
+  ctx.stroke();
+
+  ctx.fillStyle="#168c35";
+  const leaves=[
+    [x,top,39],
+    [x-30*s,top+22*s,32],
+    [x+30*s,top+23*s,32],
+    [x-5*s,top+43*s,30]
+  ];
+
+  for(const [lx,ly,r] of leaves) {
+    ctx.beginPath();
+    ctx.arc(lx,ly,r*s,0,Math.PI*2);
+    ctx.fill();
+  }
+}
+
+function drawBird() {
+  ctx.save();
+  ctx.translate(bird.x,bird.y);
+  ctx.rotate(Math.max(-.35,Math.min(.5,bird.vy*.045)));
+
+  ctx.fillStyle="#d82e25";
+  ctx.beginPath();
+  ctx.moveTo(-17,7);
+  ctx.lineTo(-36,-1);
+  ctx.lineTo(-31,15);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle="#e73529";
+  ctx.beginPath();
+  ctx.ellipse(0,0,23,20,0,0,Math.PI*2);
+  ctx.fill();
+
+  ctx.fillStyle="#b91f21";
+  ctx.beginPath();
+  ctx.ellipse(-5,5,13,9,-.3,0,Math.PI*2);
+  ctx.fill();
+
+  ctx.fillStyle="#ed4130";
+  ctx.beginPath();
+  ctx.arc(11,-12,15,0,Math.PI*2);
+  ctx.fill();
+
+  ctx.fillStyle="white";
+  ctx.beginPath();
+  ctx.arc(17,-16,6,0,Math.PI*2);
+  ctx.fill();
+
+  ctx.fillStyle="#111";
+  ctx.beginPath();
+  ctx.arc(19,-16,2.7,0,Math.PI*2);
+  ctx.fill();
+
+  ctx.fillStyle="#ffbf25";
+  ctx.beginPath();
+  ctx.moveTo(23,-9);
+  ctx.lineTo(39,-4);
+  ctx.lineTo(23,1);
+  ctx.closePath();
+  ctx.fill();
+
+  // Golden necklace
+  ctx.strokeStyle="#ffcf32";
+  ctx.lineWidth=4;
+  ctx.beginPath();
+  ctx.arc(2,8,17,.15,Math.PI-.15);
+  ctx.stroke();
+
+  ctx.fillStyle="#ffdb42";
+  ctx.strokeStyle="#a66a00";
+  ctx.lineWidth=1.5;
+  ctx.beginPath();
+  ctx.moveTo(-4,23);
+  ctx.lineTo(4,23);
+  ctx.lineTo(8,31);
+  ctx.lineTo(0,38);
+  ctx.lineTo(-8,31);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Cartoon blaster
+  ctx.save();
+  ctx.translate(19,12);
+  ctx.rotate(-.12);
+  ctx.fillStyle="#d99b16";
+  ctx.fillRect(-1,-4,20,9);
+  ctx.fillStyle="#ffdf58";
+  ctx.fillRect(9,-7,16,6);
+  ctx.fillStyle="#70451a";
+  ctx.fillRect(3,4,7,10);
+  ctx.restore();
+
+  ctx.restore();
+}
+
+function drawWorm(w) {
+  ctx.save();
+  ctx.translate(w.x,w.y+Math.sin(frame*.08+w.phase)*3);
+  ctx.strokeStyle="#ed4c91";
+  ctx.lineWidth=7;
+  ctx.lineCap="round";
+  ctx.beginPath();
+  ctx.moveTo(-9,0);
+  ctx.quadraticCurveTo(0,-10,9,0);
+  ctx.stroke();
+  ctx.fillStyle="white";
+  ctx.beginPath();
+  ctx.arc(6,-4,2,0,Math.PI*2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawTreasure(t) {
+  ctx.save();
+  ctx.translate(t.x,t.y);
+  ctx.rotate(t.rotation);
+  ctx.fillStyle="#ffcc19";
+  ctx.strokeStyle="#a86b00";
+  ctx.lineWidth=2;
+  ctx.beginPath();
+  ctx.arc(0,0,t.size,0,Math.PI*2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle="#fff18a";
+  ctx.font="bold 17px Arial";
+  ctx.textAlign="center";
+  ctx.textBaseline="middle";
+  ctx.fillText("$",0,1);
+  ctx.restore();
+}
+
+function drawBullets() {
+  for(const b of bullets) {
+    ctx.fillStyle="#fff36b";
+    ctx.shadowColor="#ff9d00";
+    ctx.shadowBlur=12;
+    ctx.beginPath();
+    ctx.arc(b.x,b.y,b.radius,0,Math.PI*2);
+    ctx.fill();
+    ctx.shadowBlur=0;
+  }
+}
+
+function drawHUD() {
+  ctx.fillStyle="rgba(0,0,0,.45)";
+  ctx.fillRect(10,10,145,58);
+  ctx.fillStyle="white";
+  ctx.font="bold 20px Arial";
+  ctx.textAlign="left";
+  ctx.fillText("Score: "+score,20,35);
+  ctx.font="14px Arial";
+  ctx.fillText("Best: "+best,20,56);
+
+  ctx.fillStyle="#333";
+  ctx.fillRect(265,22,115,13);
+  ctx.fillStyle="#ffcf32";
+  ctx.fillRect(265,22,115*Math.min(charge/100,1),13);
+  ctx.strokeStyle="white";
+  ctx.strokeRect(265,22,115,13);
+  ctx.fillStyle="white";
+  ctx.font="12px Arial";
+  ctx.fillText("SHOT CHARGE",265,51);
+}
+
+function update() {
+  if(gameOver) return;
+  frame++;
+
+  if(shooting && started) {
+    charge=Math.min(100,charge+1.5);
+  }
+
+  if(shootCooldown>0) shootCooldown--;
+
+  if(!started) return;
+
+  // Repeated flap while holding the left button
+  if(flying) {
+    flyTimer++;
+    if(flyTimer>=10) {
+      bird.vy=-5.8;
+      flyTimer=0;
+    }
+  } else {
+    flyTimer=0;
+  }
+
+  bird.vy+=.27;
+  bird.y+=bird.vy;
+
+  if(bird.y<10 || bird.y>groundY-5) endGame();
+
+  for(const tree of trees) {
+    tree.x-=2.2;
+
+    if(!tree.passed && tree.x<bird.x) {
+      tree.passed=true;
+      score++;
+    }
+
+    if(tree.x < -70) {
+      Object.assign(tree,makeTree(500+Math.random()*80));
+      makeWorm(tree.x,treeWormY(tree));
+    }
+
+    const top=groundY-tree.height*tree.size;
+
+    if(
+      bird.x+13>tree.x-20*tree.size &&
+      bird.x-13<tree.x+20*tree.size &&
+      bird.y+13>top-30*tree.size &&
+      bird.y-13<groundY
+    ) {
+      endGame();
+    }
+  }
+
+  for(const w of worms) {
+    w.x-=2.2;
+
+    if(
+      Math.hypot(bird.x-w.x,bird.y-w.y) <
+      bird.radius+w.radius
+    ) {
+      w.alive=false;
+      score+=5;
+    }
+  }
+
+  worms=worms.filter(w=>w.alive && w.x>-30);
+
+  if(frame%115===0) makeTreasure();
+
+  for(const t of treasures) {
+    t.y+=t.speed;
+    t.rotation+=.035;
+  }
+
+  for(const b of bullets) {
+    b.x+=b.speed;
+
+    for(const w of worms) {
+      if(w.alive &&
+        Math.hypot(b.x-w.x,b.y-w.y)<b.radius+w.radius) {
+        w.alive=false;
+        b.x=500;
+        score+=5;
+      }
+    }
+
+    for(const t of treasures) {
+      if(!t.hit &&
+        Math.hypot(b.x-t.x,b.y-t.y)<b.radius+t.size) {
+        t.hit=true;
+        b.x=500;
+        score+=10;
+      }
+    }
+  }
+
+  bullets=bullets.filter(b=>b.x<W+30);
+  treasures=treasures.filter(t=>!t.hit && t.y<groundY+30);
+
+  if(score>best) {
+    best=score;
+    localStorage.setItem("parrotBest",best);
+  }
+}
+
+function endGame() {
+  gameOver=true;
+  flying=false;
+  shooting=false;
+  charge=0;
+}
+
+function draw() {
+  drawBackground();
+
+  for(const t of trees) drawTree(t);
+  for(const w of worms) drawWorm(w);
+  for(const t of treasures) drawTreasure(t);
+
+  drawBird();
+  drawBullets();
+  drawHUD();
+
+  if(!started && !gameOver) {
+    ctx.fillStyle="rgba(0,0,0,.55)";
+    ctx.fillRect(40,235,320,115);
+    ctx.fillStyle="white";
+    ctx.textAlign="center";
+    ctx.font="bold 25px Arial";
+    ctx.fillText("GANGSTER PARROT",200,275);
+    ctx.font="16px Arial";
+    ctx.fillText("Press LEFT FLY to start",200,310);
+    ctx.fillText("RIGHT SHOOT to fire",200,333);
+  }
+
+  if(gameOver) {
+    ctx.fillStyle="rgba(0,0,0,.65)";
+    ctx.fillRect(35,220,330,150);
+    ctx.fillStyle="white";
+    ctx.textAlign="center";
+    ctx.font="bold 34px Arial";
+    ctx.fillText("GAME OVER",200,270);
+    ctx.font="22px Arial";
+    ctx.fillText("Score: "+score,200,310);
+    ctx.font="16px Arial";
+    ctx.fillText("Press LEFT FLY to restart",200,342);
+  }
+}
+
+function loop() {
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+// LEFT BUTTON: FLY
+flyButton.addEventListener("pointerdown",e=>{
+  e.preventDefault();
+  if(gameOver) resetGame();
+  flying=true;
+  flap();
+});
+
+function stopFlying(e) {
+  e.preventDefault();
+  flying=false;
+}
+flyButton.addEventListener("pointerup",stopFlying);
+flyButton.addEventListener("pointercancel",stopFlying);
+flyButton.addEventListener("lostpointercapture",()=>flying=false);
+
+// RIGHT BUTTON: CHARGE AND SHOOT
+shootButton.addEventListener("pointerdown",e=>{
+  e.preventDefault();
+  if(!started || gameOver) return;
+  shooting=true;
+  charge=0;
+  shootButton.setPointerCapture(e.pointerId);
+});
+
+function stopShooting(e) {
+  e.preventDefault();
+  if(shooting) shoot();
+  shooting=false;
+}
+shootButton.addEventListener("pointerup",stopShooting);
+shootButton.addEventListener("pointercancel",()=>{
+  shooting=false;
+  charge=0;
+});
+shootButton.addEventListener("lostpointercapture",()=>{
+  shooting=false;
+  charge=0;
+});
+
+// Keyboard controls
+document.addEventListener("keydown",e=>{
+  if(e.code==="Space" || e.code==="ArrowUp") {
+    if(!flying) flap();
+    flying=true;
+  }
+  if(e.code==="KeyX") {
+    shooting=true;
+  }
+});
+
+document.addEventListener("keyup",e=>{
+  if(e.code==="Space" || e.code==="ArrowUp") flying=false;
+  if(e.code==="KeyX") {
+    if(shooting) shoot();
+    shooting=false;
+  }
+});
+
+resetGame();
+loop();
+</script>
+</body>
+</html>
